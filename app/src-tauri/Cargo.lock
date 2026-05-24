@@ -873,9 +873,9 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "146.4.1+146.0.9"
+version = "147.0.0+147.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5dad6495c583fedab04a24f6fc08274c59a28b33967ca87709398e1f11c2ebe"
+checksum = "a83a0df7a993fa65ba7973843dabc82180fbe7749fec90eee437f7c6b9a706f1"
 dependencies = [
  "cef-dll-sys",
  "libloading 0.9.0",
@@ -885,9 +885,9 @@ dependencies = [
 
 [[package]]
 name = "cef-dll-sys"
-version = "146.4.1+146.0.9"
+version = "147.0.0+147.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6616217417da12da57bb7650acc3c8be0fc26e7120892ab926d2ba8d84c8c9c2"
+checksum = "444563e2c21a875a82a2b16000bebb9d1e63b78f7082c621f42cb810d7d95284"
 dependencies = [
  "anyhow",
  "cmake",

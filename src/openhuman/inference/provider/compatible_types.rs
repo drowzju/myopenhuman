@@ -28,6 +28,19 @@ pub(crate) struct Message {
     pub(crate) content: String,
 }
 
+/// Anthropic-compatible request body for providers like Aliyun Coding Plan.
+/// Similar to OpenAI but requires `max_tokens`.
+#[derive(Debug, Serialize)]
+pub(crate) struct AnthropicChatRequest {
+    pub(crate) model: String,
+    pub(crate) messages: Vec<Message>,
+    pub(crate) max_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stream: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct NativeChatRequest {
     pub(crate) model: String,
@@ -240,6 +253,39 @@ pub(crate) struct ResponsesContent {
     #[serde(rename = "type")]
     pub(crate) kind: Option<String>,
     pub(crate) text: Option<String>,
+}
+
+// ── Anthropic-compatible response types ─────────────────────────────────────────
+
+/// Anthropic format response (used by Aliyun Coding Plan).
+#[derive(Debug, Deserialize)]
+pub(crate) struct AnthropicChatResponse {
+    pub(crate) role: String,
+    pub(crate) content: Vec<AnthropicContent>,
+    #[serde(default)]
+    pub(crate) usage: Option<AnthropicUsage>,
+    #[serde(default)]
+    pub(crate) model: Option<String>,
+    #[serde(default)]
+    pub(crate) stop_reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AnthropicContent {
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+    #[serde(default)]
+    pub(crate) text: Option<String>,
+    #[serde(default)]
+    pub(crate) thinking: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct AnthropicUsage {
+    #[serde(default)]
+    pub(crate) input_tokens: u64,
+    #[serde(default)]
+    pub(crate) output_tokens: u64,
 }
 
 // ── Streaming types ───────────────────────────────────────────────────────────

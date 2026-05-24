@@ -24,6 +24,9 @@ pub enum AuthStyle {
     Bearer,
     /// Anthropic: `x-api-key: <key>` + `anthropic-version: 2023-06-01`
     Anthropic,
+    /// Aliyun Coding Plan: sends both `x-api-key` and `Authorization: Bearer <key>`
+    /// Used for Alibaba Cloud DashScope Coding Plan endpoint.
+    AliyunCoding,
     /// OpenHuman session JWT (injected by the backend provider, not stored here).
     OpenhumanJwt,
     /// No auth header — e.g. local Ollama.
@@ -35,6 +38,7 @@ impl AuthStyle {
         match self {
             Self::Bearer => "bearer",
             Self::Anthropic => "anthropic",
+            Self::AliyunCoding => "aliyun_coding",
             Self::OpenhumanJwt => "openhuman_jwt",
             Self::None => "none",
         }
@@ -323,5 +327,26 @@ mod tests {
             !is_slug_reserved("lmstudio"),
             "lmstudio is a free-form OpenAI-compatible slug"
         );
+    }
+}
+
+// ── Aliyun Coding Plan helper ───────────────────────────────────────────────
+
+/// Aliyun Coding Plan endpoint URL.
+pub const ALIYUN_CODING_ENDPOINT: &str = "https://coding.dashscope.aliyuncs.com/apps/anthropic/v1";
+
+/// Supported models for Aliyun Coding Plan.
+pub const ALIYUN_CODING_MODELS: &[&str] = &["qwen3.6-plus", "kimi-k2.5", "glm-5"];
+
+/// Create a default Aliyun Coding Plan provider configuration.
+pub fn aliyun_coding_provider_config(api_key: &str) -> CloudProviderCreds {
+    CloudProviderCreds {
+        id: generate_provider_id("aliyun-coding"),
+        slug: "aliyun-coding".to_string(),
+        label: "Aliyun Coding Plan".to_string(),
+        endpoint: ALIYUN_CODING_ENDPOINT.to_string(),
+        auth_style: AuthStyle::AliyunCoding,
+        legacy_type: None,
+        default_model: Some(ALIYUN_CODING_MODELS[1].to_string()), // Default to kimi-k2.5
     }
 }

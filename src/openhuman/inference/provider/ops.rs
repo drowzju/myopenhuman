@@ -46,6 +46,32 @@ pub async fn list_configured_models(
         .cloned()
         .ok_or_else(|| format!("no cloud provider with id or slug '{}' found", provider_id))?;
 
+    use crate::openhuman::config::schema::cloud_providers::AuthStyle;
+
+    // Aliyun Coding Plan uses Anthropic API format which doesn't have a /models endpoint.
+    // Return the hardcoded supported models directly.
+    if entry.auth_style == AuthStyle::AliyunCoding {
+        let models: Vec<ModelInfo> = crate::openhuman::config::schema::cloud_providers::ALIYUN_CODING_MODELS
+            .iter()
+            .map(|&id| ModelInfo {
+                id: id.to_string(),
+                owned_by: Some("aliyun".to_string()),
+                context_window: Some(8192),
+            })
+            .collect();
+
+        log::info!(
+            "[providers][list_models] slug={} returning {} hardcoded Aliyun Coding models",
+            entry.slug,
+            models.len()
+        );
+
+        return Ok(crate::rpc::RpcOutcome::new(
+            serde_json::json!({ "models": models }),
+            vec![format!("fetched {} models", models.len())],
+        ));
+    }
+
     let base = entry.endpoint.trim_end_matches('/');
     let models_url = format!("{}/models", base);
 
@@ -67,7 +93,6 @@ pub async fn list_configured_models(
 
     let mut request = client.get(&models_url);
 
-    use crate::openhuman::config::schema::cloud_providers::AuthStyle;
     request = match entry.auth_style {
         AuthStyle::Bearer => {
             if !api_key.is_empty() {
@@ -80,6 +105,17 @@ pub async fn list_configured_models(
             let mut r = request.header("anthropic-version", "2023-06-01");
             if !api_key.is_empty() {
                 r = r.header("x-api-key", &api_key);
+            }
+            r
+        }
+        AuthStyle::AliyunCoding => {
+            // This branch is unreachable due to the early return above,
+            // but kept for completeness
+            let mut r = request
+                .header("anthropic-version", "2023-06-01")
+                .header("User-Agent", "claude-code/0.1.0");
+            if !api_key.is_empty() {
+                r = r.header("Authorization", format!("Bearer {}", api_key));
             }
             r
         }

@@ -120,7 +120,7 @@ tiny-skia = "0.11"
 # isn't published to crates.io — we vendor the whole tauri fork as a submodule
 # at `vendor/tauri-cef` and reference the crate by path.
 tauri-runtime-cef = { path = "vendor/tauri-cef/crates/tauri-runtime-cef" }
-cef = { version = "=146.4.1", default-features = false }
+cef = { version = "=147.0.0", default-features = false }
 
 # Core domain logic, embedded in-process so the core's HTTP/JSON-RPC server
 # runs as a tokio task inside the Tauri host. Avoids the orphan-sidecar class

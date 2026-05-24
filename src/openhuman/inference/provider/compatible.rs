@@ -33,11 +33,11 @@ use reqwest::{
 use compatible_dump::{dump_prompt_if_enabled, dump_response_if_enabled, reserve_dump_seq};
 use compatible_parse::{
     build_responses_prompt, extract_responses_text, normalize_function_arguments,
-    parse_chat_response_body, parse_responses_response_body, parse_tool_calls_from_content_json,
+    parse_anthropic_response_body, parse_chat_response_body, parse_responses_response_body, parse_tool_calls_from_content_json,
 };
 use compatible_stream::sse_bytes_to_chunks;
 use compatible_types::{
-    ApiChatRequest, ApiChatResponse, ApiUsage, Choice, Function, Message, NativeChatRequest,
+    AnthropicChatRequest, ApiChatRequest, ApiChatResponse, ApiUsage, Choice, Function, Message, NativeChatRequest,
     NativeMessage, OpenAiStreamOptions, OpenHumanMeta, ResponseMessage, ResponsesRequest,
     StreamChunkResponse, StreamingToolCall, ToolCall,
 };
@@ -90,6 +90,9 @@ pub enum AuthStyle {
     XApiKey,
     /// Anthropic-specific: `x-api-key: <key>` + `anthropic-version: 2023-06-01`
     Anthropic,
+    /// Aliyun Coding Plan: sends both `x-api-key` and `Authorization: Bearer <key>`
+    /// Used for Alibaba Cloud DashScope Coding Plan endpoint.
+    AliyunCoding,
     /// Custom header name
     Custom(String),
 }
@@ -312,6 +315,21 @@ impl OpenAiCompatibleProvider {
     /// This allows custom providers with non-standard endpoints (e.g., VolcEngine ARK uses
     /// `/api/coding/v3/chat/completions` instead of `/v1/chat/completions`).
     fn chat_completions_url(&self) -> String {
+        // Aliyun Coding Plan uses Anthropic /messages endpoint, not OpenAI /chat/completions
+        if matches!(self.auth_header, AuthStyle::AliyunCoding) {
+            let url = if self.path_ends_with("/messages") {
+                self.base_url.clone()
+            } else {
+                format!("{}/messages", self.base_url.trim_end_matches('/'))
+            };
+            log::info!(
+                "[provider:{}] outbound messages -> {}",
+                self.name,
+                url
+            );
+            return url;
+        }
+
         let has_full_endpoint = reqwest::Url::parse(&self.base_url)
             .map(|url| {
                 url.path()
@@ -427,6 +445,10 @@ impl OpenAiCompatibleProvider {
             (AuthStyle::Anthropic, Some(credential)) => req
                 .header("x-api-key", credential)
                 .header("anthropic-version", "2023-06-01"),
+            (AuthStyle::AliyunCoding, Some(credential)) => req
+                .header("Authorization", format!("Bearer {credential}"))
+                .header("anthropic-version", "2023-06-01")
+                .header("User-Agent", "claude-code/0.1.0"),
             (AuthStyle::Custom(header), Some(credential)) => req.header(header, credential),
         }
     }
@@ -1408,18 +1430,30 @@ impl Provider for OpenAiCompatibleProvider {
             })
             .collect();
 
-        let request = ApiChatRequest {
-            model: model.to_string(),
-            messages: api_messages,
-            temperature: self.effective_temperature(model, temperature),
-            stream: Some(false),
-            tools: None,
-            tool_choice: None,
+        let url = self.chat_completions_url();
+
+        // Aliyun Coding Plan uses Anthropic format with max_tokens
+        let request_body = if matches!(self.auth_header, AuthStyle::AliyunCoding) {
+            serde_json::to_value(compatible_types::AnthropicChatRequest {
+                model: model.to_string(),
+                messages: api_messages,
+                max_tokens: 4096, // Default max_tokens for Aliyun
+                temperature: self.effective_temperature(model, temperature),
+                stream: Some(false),
+            })?
+        } else {
+            serde_json::to_value(ApiChatRequest {
+                model: model.to_string(),
+                messages: api_messages,
+                temperature: self.effective_temperature(model, temperature),
+                stream: Some(false),
+                tools: None,
+                tool_choice: None,
+            })?
         };
 
-        let url = self.chat_completions_url();
         let response = match self
-            .apply_auth_header(self.http_client().post(&url).json(&request), credential)
+            .apply_auth_header(self.http_client().post(&url).json(&request_body), credential)
             .send()
             .await
         {
@@ -1466,6 +1500,13 @@ impl Provider for OpenAiCompatibleProvider {
         }
 
         let body = response.text().await?;
+
+        // Aliyun Coding Plan returns Anthropic format
+        if matches!(self.auth_header, AuthStyle::AliyunCoding) {
+            let text = compatible_parse::parse_anthropic_response_body(&body)?;
+            return Ok(text);
+        }
+
         let chat_response = parse_chat_response_body(&self.name, &body)?;
 
         chat_response
@@ -1890,6 +1931,9 @@ impl Provider for OpenAiCompatibleProvider {
                 (AuthStyle::Anthropic, Some(credential)) => req_builder
                     .header("x-api-key", credential)
                     .header("anthropic-version", "2023-06-01"),
+                (AuthStyle::AliyunCoding, Some(credential)) => req_builder
+                    .header("x-api-key", credential)
+                    .header("Authorization", format!("Bearer {credential}")),
                 (AuthStyle::Custom(header), Some(credential)) => {
                     req_builder.header(header, credential)
                 }

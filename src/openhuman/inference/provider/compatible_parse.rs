@@ -112,6 +112,28 @@ pub(crate) fn parse_responses_response_body(
     })
 }
 
+/// Parse Anthropic-format response (used by Aliyun Coding Plan).
+/// Returns the text content from the response.
+pub(crate) fn parse_anthropic_response_body(body: &str) -> anyhow::Result<String> {
+    use super::compatible_types::AnthropicChatResponse;
+
+    let response: AnthropicChatResponse = serde_json::from_str(body).map_err(|error| {
+        anyhow::anyhow!("Failed to parse Anthropic response: {error}; body={}", body.chars().take(200).collect::<String>())
+    })?;
+
+    // Extract text from content array
+    let mut text_parts = Vec::new();
+    for item in response.content {
+        if item.kind == "text" {
+            if let Some(text) = item.text {
+                text_parts.push(text);
+            }
+        }
+    }
+
+    Ok(text_parts.join(""))
+}
+
 // ── Tool-call argument normalisation ─────────────────────────────────────────
 
 pub(crate) fn normalize_function_arguments(arguments: Option<serde_json::Value>) -> String {

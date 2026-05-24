@@ -521,11 +521,12 @@ fn handle_inference_update_model_settings(params: Map<String, Value>) -> Control
                             {
                                 "bearer" => AuthStyle::Bearer,
                                 "anthropic" => AuthStyle::Anthropic,
+                                "aliyun_coding" | "aliyuncoding" => AuthStyle::AliyunCoding,
                                 "openhuman_jwt" | "openhumanjwt" => AuthStyle::OpenhumanJwt,
                                 "none" => AuthStyle::None,
                                 other => {
                                     return Err(format!(
-                                        "unknown auth_style '{}'; valid: bearer, anthropic, openhuman_jwt, none",
+                                        "unknown auth_style '{}'; valid: bearer, anthropic, aliyun_coding, openhuman_jwt, none",
                                         other
                                     ))
                                 }

@@ -525,6 +525,17 @@ fn make_cloud_provider_by_slug(
             )?;
             Ok((p, effective_model))
         }
+        AuthStyle::AliyunCoding => {
+            // Aliyun Coding Plan requires special User-Agent header
+            let p = OpenAiCompatibleProvider::new_with_user_agent(
+                &entry.slug,
+                &entry.endpoint,
+                Some(&key),
+                CompatAuthStyle::AliyunCoding,
+                "claude-code/0.1.0",
+            );
+            Ok((Box::new(p), effective_model))
+        }
     }
 }
 
