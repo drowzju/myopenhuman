@@ -80,7 +80,7 @@ pub struct OpenAiCompatibleProvider {
 }
 
 /// How the provider expects the API key to be sent.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AuthStyle {
     /// No authentication header.
     None,
@@ -1434,9 +1434,25 @@ impl Provider for OpenAiCompatibleProvider {
 
         // Aliyun Coding Plan uses Anthropic format with max_tokens
         let request_body = if matches!(self.auth_header, AuthStyle::AliyunCoding) {
+            // Anthropic API 要求 system prompt 作为顶层字段，不在 messages 数组里
+            let mut system_prompt: Option<String> = None;
+            let mut anthropic_messages: Vec<compatible_types::Message> = Vec::new();
+
+            for msg in &api_messages {
+                if msg.role == "system" {
+                    system_prompt = Some(msg.content.clone());
+                } else {
+                    anthropic_messages.push(compatible_types::Message {
+                        role: msg.role.clone(),
+                        content: msg.content.clone(),
+                    });
+                }
+            }
+
             serde_json::to_value(compatible_types::AnthropicChatRequest {
                 model: model.to_string(),
-                messages: api_messages,
+                system: system_prompt,
+                messages: anthropic_messages,
                 max_tokens: 4096, // Default max_tokens for Aliyun
                 temperature: self.effective_temperature(model, temperature),
                 stream: Some(false),
@@ -1648,73 +1664,81 @@ impl Provider for OpenAiCompatibleProvider {
         // final response. Fall back to non-streaming on non-200 errors
         // so tool-schema rejections etc. still work.
         if let Some(tx) = request.stream {
-            let native_request = NativeChatRequest {
-                model: model.to_string(),
-                messages: Self::convert_messages_for_native(&effective_messages),
-                temperature: self.effective_temperature(model, temperature),
-                stream: Some(true),
-                tool_choice: tools.as_ref().map(|_| "auto".to_string()),
-                tools: tools.clone(),
-                thread_id: self.outbound_thread_id(),
-                // Ask the server for a final usage chunk so token
-                // accounting (and `openhuman.billing.charged_amount_usd`
-                // for the OpenHuman backend) makes it back from
-                // streaming responses — orchestrator sessions otherwise
-                // lose the `- Charged: $…` line in their transcripts.
-                stream_options: Some(OpenAiStreamOptions {
-                    include_usage: true,
-                }),
-            };
-            let stream_dump_seq = reserve_dump_seq();
-            dump_prompt_if_enabled(&self.name, model, stream_dump_seq, &native_request);
-            match self
-                .stream_native_chat(credential, &native_request, tx, stream_dump_seq)
-                .await
-            {
-                Ok(resp) => return Ok(resp),
-                Err(err) => {
-                    let err_str = err.to_string();
-                    // Some local-runtime models (e.g. Ollama serving
-                    // gemma3, llama3.2:1b, …) reject the request with
-                    // "<model> does not support tools" when the
-                    // ChatRequest carries a `tools` array. Retry the
-                    // streaming call once with tools stripped so the
-                    // user still gets a live token stream — without
-                    // this we'd silently fall through to the buffered
-                    // non-streaming path and the UI would render the
-                    // reply all at once.
-                    if tools.is_some() && Self::err_supports_no_tools_retry(&err_str) {
-                        log::info!(
-                            "[stream] {} model does not support tools — retrying streaming without tools",
-                            self.name,
-                        );
-                        let retry_request = NativeChatRequest {
-                            tools: None,
-                            tool_choice: None,
-                            ..native_request.clone()
-                        };
-                        match self
-                            .stream_native_chat(credential, &retry_request, tx, stream_dump_seq)
-                            .await
-                        {
-                            Ok(resp) => return Ok(resp),
-                            Err(retry_err) => {
-                                log::warn!(
-                                    "[stream] {} retry without tools also failed, falling back to non-streaming: {}",
-                                    self.name,
-                                    retry_err
-                                );
+            // Aliyun Coding uses Anthropic-compatible endpoint - skip streaming for now
+            // and fall through to non-streaming path which uses Anthropic format
+            if self.auth_header != AuthStyle::AliyunCoding {
+                let native_request = NativeChatRequest {
+                    model: model.to_string(),
+                    messages: Self::convert_messages_for_native(&effective_messages),
+                    temperature: self.effective_temperature(model, temperature),
+                    stream: Some(true),
+                    tool_choice: tools.as_ref().map(|_| "auto".to_string()),
+                    tools: tools.clone(),
+                    thread_id: self.outbound_thread_id(),
+                    max_tokens: None,
+                    // Ask the server for a final usage chunk so token
+                    // accounting (and `openhuman.billing.charged_amount_usd`
+                    // for the OpenHuman backend) makes it back from
+                    // streaming responses — orchestrator sessions otherwise
+                    // lose the `- Charged: $…` line in their transcripts.
+                    stream_options: Some(OpenAiStreamOptions {
+                        include_usage: true,
+                    }),
+                };
+                let stream_dump_seq = reserve_dump_seq();
+                dump_prompt_if_enabled(&self.name, model, stream_dump_seq, &native_request);
+                match self
+                    .stream_native_chat(credential, &native_request, tx, stream_dump_seq)
+                    .await
+                {
+                    Ok(resp) => return Ok(resp),
+                    Err(err) => {
+                        let err_str = err.to_string();
+                        // Some local-runtime models (e.g. Ollama serving
+                        // gemma3, llama3.2:1b, …) reject the request with
+                        // "<model> does not support tools" when the
+                        // ChatRequest carries a `tools` array. Retry the
+                        // streaming call once with tools stripped so the
+                        // user still gets a live token stream — without
+                        // this we'd silently fall through to the buffered
+                        // non-streaming path and the UI would render the
+                        // reply all at once.
+                        if tools.is_some() && Self::err_supports_no_tools_retry(&err_str) {
+                            log::info!(
+                                "[stream] {} model does not support tools — retrying streaming without tools",
+                                self.name,
+                            );
+                            let retry_request = NativeChatRequest {
+                                tools: None,
+                                tool_choice: None,
+                                ..native_request.clone()
+                            };
+                            match self
+                                .stream_native_chat(credential, &retry_request, tx, stream_dump_seq)
+                                .await
+                            {
+                                Ok(resp) => return Ok(resp),
+                                Err(retry_err) => {
+                                    log::warn!(
+                                        "[stream] {} retry without tools also failed, falling back to non-streaming: {}",
+                                        self.name,
+                                        retry_err
+                                    );
+                                }
                             }
+                        } else {
+                            log::warn!(
+                                "[stream] {} streaming chat failed, falling back to non-streaming: {}",
+                                self.name,
+                                err
+                            );
                         }
-                    } else {
-                        log::warn!(
-                            "[stream] {} streaming chat failed, falling back to non-streaming: {}",
-                            self.name,
-                            err
-                        );
+                        // Fall through to the non-streaming path below.
                     }
-                    // Fall through to the non-streaming path below.
                 }
+            } else {
+                log::info!("[stream] {} using Anthropic format - falling back to non-streaming", self.name);
+                // Fall through to non-streaming path which handles Anthropic format
             }
         }
 
@@ -1725,6 +1749,67 @@ impl Provider for OpenAiCompatibleProvider {
             thread_id.as_deref().unwrap_or("<none>"),
             model
         );
+
+        let url = self.chat_completions_url();
+
+        // Aliyun Coding uses Anthropic-compatible endpoint which requires
+        // a different request format (AnthropicChatRequest with Message, not NativeChatRequest with NativeMessage)
+        if self.auth_header == AuthStyle::AliyunCoding {
+            // Anthropic API 要求 system prompt 作为顶层字段，不在 messages 数组里
+            // 且 messages 数组必须以 user 消息开头
+            let mut system_prompt: Option<String> = None;
+            let mut anthropic_messages: Vec<compatible_types::Message> = Vec::new();
+
+            for msg in &effective_messages {
+                if msg.role == "system" {
+                    // system 消息提取为顶层字段
+                    system_prompt = Some(msg.content.clone());
+                } else {
+                    // user/assistant 消息放入数组
+                    anthropic_messages.push(compatible_types::Message {
+                        role: msg.role.clone(),
+                        content: msg.content.clone(),
+                    });
+                }
+            }
+
+            // 确保至少有一条 user 消息
+            if anthropic_messages.is_empty() {
+                anyhow::bail!("{} requires at least one user message", self.name);
+            }
+
+            let anthropic_request = compatible_types::AnthropicChatRequest {
+                model: model.to_string(),
+                system: system_prompt,
+                messages: anthropic_messages,
+                max_tokens: 4096,
+                temperature: self.effective_temperature(model, temperature),
+                stream: Some(false),
+            };
+
+            let response = self
+                .apply_auth_header(self.http_client().post(&url).json(&anthropic_request), credential)
+                .send()
+                .await?;
+
+            if !response.status().is_success() {
+                let status = response.status();
+                let error = response.text().await?;
+                let sanitized = super::sanitize_api_error(&error);
+                let message = format!("{} API error ({status}): {sanitized}", self.name);
+                anyhow::bail!(message);
+            }
+
+            let body = response.text().await?;
+            let text = compatible_parse::parse_anthropic_response_body(&body)?;
+            return Ok(ProviderChatResponse {
+                text: Some(text),
+                tool_calls: vec![],
+                usage: None,
+            });
+        }
+
+        // Standard OpenAI-compatible path
         let native_request = NativeChatRequest {
             model: model.to_string(),
             messages: Self::convert_messages_for_native(&effective_messages),
@@ -1733,6 +1818,7 @@ impl Provider for OpenAiCompatibleProvider {
             tool_choice: tools.as_ref().map(|_| "auto".to_string()),
             tools,
             thread_id,
+            max_tokens: None,
             stream_options: None,
         };
         let dump_seq = reserve_dump_seq();

@@ -92,11 +92,29 @@ overlay/src-tauri/target/
 .claude/*.lock
 app/.claude/scheduled_tasks.lock
 target-test-run
+
+# CEF/Chromium runtime files (generated during dev)
+app/chrome_*.pak
+app/chrome_elf.dll
+app/d3dcompiler_47.dll
+app/dxcompiler.dll
+app/dxil.dll
+app/icudtl.dat
+app/libEGL.dll
+app/libGLESv2.dll
+app/libcef.dll
+app/resources.pak
+app/v8_context_snapshot.bin
+app/vk_swiftshader.dll
+app/vulkan-1.dll
+app/locales/
+
 # CocoIndex Code (ccc)
 /.cocoindex_code/
 
 tmp/
 app/test/e2e/.cache/
+.cache/
 .cache/cargo-install/
 test-map.md
 .test-gap-analysis.md

@@ -33,6 +33,9 @@ pub(crate) struct Message {
 #[derive(Debug, Serialize)]
 pub(crate) struct AnthropicChatRequest {
     pub(crate) model: String,
+    /// Anthropic API 将 system prompt 作为顶层字段，不在 messages 数组中
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) system: Option<String>,
     pub(crate) messages: Vec<Message>,
     pub(crate) max_tokens: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -53,6 +56,10 @@ pub(crate) struct NativeChatRequest {
     pub(crate) tools: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tool_choice: Option<String>,
+    /// Anthropic-style max_tokens — required by Aliyun Coding Plan endpoint.
+    /// Set to 4096 when auth_style is AliyunCoding; omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) max_tokens: Option<u32>,
     /// OpenHuman backend extension: stable conversation identifier so the
     /// server can group `InferenceLog` entries and align KV-cache keys
     /// with the same logical chat thread the user sees in the UI. Skipped
